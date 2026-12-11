@@ -54,7 +54,6 @@ resource "aws_launch_template" "db" {
     name = var.instance_profile_name
   }
 
-  vpc_security_group_ids = [var.security_group_id]
 
   metadata_options {
     http_tokens                 = "required" # IMDSv2 only
@@ -119,6 +118,9 @@ resource "aws_instance" "db" {
 
   subnet_id  = var.subnets[each.value.zone].id
   private_ip = local.ips[each.key]
+  # SG is set here, not in the launch template: with subnet_id + private_ip the
+  # API builds a network interface, and an LT-level SG list conflicts with it.
+  vpc_security_group_ids = [var.security_group_id]
 
   launch_template {
     id      = aws_launch_template.db[each.key].id
