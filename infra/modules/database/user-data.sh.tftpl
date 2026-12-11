@@ -1,0 +1,223 @@
+#!/bin/bash
+# MySQL ${role} for ${prefix}. Rendered by Terraform (modules/database).
+# There are no passwords in this file: they are read from SSM Parameter Store
+# at boot with the instance role. Safe to re-run (idempotent checks).
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log) 2>&1
+echo "=== user data start $(date -Is), role=${role}"
+
+# ---------- values from Terraform ----------
+cat > /etc/default/platform <<CONF
+REGION=${region}
+PREFIX=${prefix}
+ROLE=${role}
+BUCKET=${bucket}
+DATA_VOLUME_ID=${data_volume_id}
+RETENTION_DAYS=${retention_days}
+PRIMARY_IP=${primary_ip}
+CONF
+chmod 644 /etc/default/platform
+. /etc/default/platform
+SERVER_ID=${server_id}
+PW_MIN_LEN=${password_min_length}
+PW_SPECIAL=${password_special_count}
+APP_HOSTS="${app_hosts}"
+DB_HOSTS="${db_hosts}"
+export DEBIAN_FRONTEND=noninteractive
+
+# ---------- 1. OS: patching and hardening ----------
+apt-get update -y
+apt-get install -y unattended-upgrades jq
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'APT'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT
+# Shell access only through SSM Session Manager: no SSH daemon at all
+systemctl disable --now ssh.socket ssh.service || true
+snap install aws-cli --classic || true # Ubuntu 24.04 has no awscli package
+AWS=/snap/bin/aws
+
+# t3.micro has 1 GiB RAM: a small swap file keeps MySQL from being OOM-killed
+if [ ! -f /swapfile ]; then
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# Unprivileged system user for backups and snapshots
+id dbbackup >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/dbbackup --shell /usr/sbin/nologin dbbackup
+
+# ---------- 2. separate EBS data disk -> /var/lib/mysql ----------
+LINK="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$(echo "$DATA_VOLUME_ID" | tr -d '-')"
+for i in $(seq 1 90); do
+  [ -e "$LINK" ] && break
+  echo "waiting for data volume $DATA_VOLUME_ID ($i)"; sleep 5
+done
+DEV=$(readlink -f "$LINK")
+blkid "$DEV" >/dev/null 2>&1 || mkfs.ext4 -L mysqldata "$DEV" # format only a brand-new disk
+UUID=$(blkid -s UUID -o value "$DEV")
+mkdir -p /data /var/lib/mysql
+grep -q " /data " /etc/fstab || echo "UUID=$UUID /data ext4 defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q /data || mount /data
+mkdir -p /data/mysql
+# bind mount: the MySQL datadir stays /var/lib/mysql (AppArmor default) but lives on the EBS disk
+grep -q " /var/lib/mysql " /etc/fstab || echo "/data/mysql /var/lib/mysql none bind,nofail,x-systemd.requires-mounts-for=/data 0 0" >> /etc/fstab
+mountpoint -q /var/lib/mysql || mount /var/lib/mysql
+systemctl daemon-reload
+
+# ---------- 3. MySQL 8.0 ----------
+apt-get install -y mysql-server
+systemctl stop mysql
+cat > /etc/mysql/mysql.conf.d/zz-platform.cnf <<CNF
+[mysqld]
+bind-address = 0.0.0.0
+mysqlx = OFF
+server-id = $SERVER_ID
+log_bin = binlog
+binlog_expire_logs_seconds = $((RETENTION_DAYS * 86400))
+gtid_mode = ON
+enforce_gtid_consistency = ON
+relay_log = relay-bin
+innodb_buffer_pool_size = 256M
+performance_schema = OFF
+max_connections = 100
+CNF
+systemctl enable mysql
+systemctl start mysql
+for i in $(seq 1 30); do mysqladmin ping --silent && break; sleep 2; done
+
+getp() {
+  $AWS ssm get-parameter --region "$REGION" --name "/$PREFIX/$1" --with-decryption --query Parameter.Value --output text
+}
+
+# Password policy on this server (not written to the binlog: each server sets its own)
+if [ "$(mysql -N -e "SELECT COUNT(*) FROM mysql.component WHERE component_urn='file://component_validate_password'")" = "0" ]; then
+  mysql -e "SET sql_log_bin = 0; INSTALL COMPONENT 'file://component_validate_password';"
+fi
+mysql <<SQL
+SET sql_log_bin = 0;
+SET PERSIST validate_password.length = $PW_MIN_LEN;
+SET PERSIST validate_password.policy = 'MEDIUM';
+SET PERSIST validate_password.mixed_case_count = 1;
+SET PERSIST validate_password.number_count = 1;
+SET PERSIST validate_password.special_char_count = $PW_SPECIAL;
+SQL
+
+REPL_PW=$(getp db/repl_password)
+
+if [ "$ROLE" = "primary" ]; then
+  ADMIN_PW=$(getp db/admin_password)
+  RW_PW=$(getp db/app_rw_password)
+  RO_PW=$(getp db/app_ro_password)
+
+  # Schema is owned by admin; the app user gets DML only (no CREATE/DROP).
+  # The table matches app/db.py, so the app's create_all() just finds it.
+  mysql <<SQL
+CREATE DATABASE IF NOT EXISTS campus CHARACTER SET utf8mb4;
+CREATE TABLE IF NOT EXISTS campus.items (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  description TEXT NOT NULL,
+  created_at DATETIME NOT NULL,
+  attachment_key VARCHAR(300) NULL,
+  attachment_name VARCHAR(200) NULL,
+  attachment_type VARCHAR(100) NULL
+);
+CREATE USER IF NOT EXISTS 'admin'@'localhost' IDENTIFIED BY '$ADMIN_PW';
+GRANT ALL PRIVILEGES ON campus.* TO 'admin'@'localhost' WITH GRANT OPTION;
+CREATE USER IF NOT EXISTS 'dbbackup'@'localhost' IDENTIFIED WITH auth_socket;
+GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES ON campus.* TO 'dbbackup'@'localhost';
+SQL
+  for h in $APP_HOSTS; do
+    mysql <<SQL
+CREATE USER IF NOT EXISTS 'app_rw'@'$h' IDENTIFIED BY '$RW_PW' WITH MAX_USER_CONNECTIONS 50;
+GRANT SELECT, INSERT, UPDATE, DELETE ON campus.* TO 'app_rw'@'$h';
+CREATE USER IF NOT EXISTS 'app_ro'@'$h' IDENTIFIED BY '$RO_PW' WITH MAX_USER_CONNECTIONS 10;
+GRANT SELECT ON campus.* TO 'app_ro'@'$h';
+SQL
+  done
+  for h in $DB_HOSTS; do
+    mysql <<SQL
+CREATE USER IF NOT EXISTS 'repl'@'$h' IDENTIFIED BY '$REPL_PW';
+GRANT REPLICATION SLAVE ON *.* TO 'repl'@'$h';
+SQL
+  done
+else
+  # Replica: wait until the primary has created the repl user, then follow it
+  until MYSQL_PWD="$REPL_PW" mysql -h "$PRIMARY_IP" -u repl --ssl-mode=REQUIRED -e "SELECT 1" >/dev/null 2>&1; do
+    echo "waiting for the primary at $PRIMARY_IP"; sleep 10
+  done
+  if [ -z "$(mysql -N -e 'SHOW REPLICA STATUS')" ]; then
+    mysql <<SQL
+SET PERSIST super_read_only = ON;
+CHANGE REPLICATION SOURCE TO
+  SOURCE_HOST = '$PRIMARY_IP', SOURCE_PORT = 3306,
+  SOURCE_USER = 'repl', SOURCE_PASSWORD = '$REPL_PW',
+  SOURCE_AUTO_POSITION = 1, SOURCE_SSL = 1, GET_SOURCE_PUBLIC_KEY = 1;
+START REPLICA;
+SQL
+  fi
+fi
+unset REPL_PW ADMIN_PW RW_PW RO_PW
+
+# ---------- 4. backups: hourly mysqldump to S3 + hourly EBS snapshot ----------
+cat > /usr/local/bin/mysql-backup.sh <<'SH'
+#!/bin/bash
+# Hourly logical backup (RPO 1 h). Runs only on the writable server, so after
+# a failover the promoted replica takes over the backups automatically.
+set -euo pipefail
+. /etc/default/platform
+if [ "$(mysql -N -e 'SELECT @@super_read_only')" = "1" ]; then
+  echo "read-only replica: skip"; exit 0
+fi
+KEY="backups/mysql/campus-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
+mysqldump --single-transaction --no-tablespaces --set-gtid-purged=OFF --triggers campus \
+  | gzip | /snap/bin/aws s3 cp - "s3://$BUCKET/$KEY" --region "$REGION" --sse AES256
+echo "uploaded s3://$BUCKET/$KEY"
+SH
+
+cat > /usr/local/bin/ebs-snapshot.sh <<'SH'
+#!/bin/bash
+# Hourly snapshot of the MySQL data disk; deletes snapshots older than RETENTION_DAYS.
+set -euo pipefail
+. /etc/default/platform
+AWS="/snap/bin/aws --region $REGION"
+$AWS ec2 create-snapshot --volume-id "$DATA_VOLUME_ID" \
+  --description "$PREFIX mysql-$ROLE data $(date -u +%FT%TZ)" \
+  --tag-specifications "ResourceType=snapshot,Tags=[{Key=Project,Value=$PREFIX},{Key=Name,Value=$PREFIX-mysql-$ROLE},{Key=Role,Value=mysql-$ROLE}]" \
+  --query SnapshotId --output text
+CUTOFF=$(date -u -d "-$RETENTION_DAYS days" +%Y-%m-%dT%H:%M:%S)
+$AWS ec2 describe-snapshots --owner-ids self \
+  --filters "Name=volume-id,Values=$DATA_VOLUME_ID" "Name=tag:Project,Values=$PREFIX" --output json \
+  | jq -r --arg c "$CUTOFF" '.Snapshots[] | select(.StartTime < $c) | .SnapshotId' \
+  | while read -r s; do echo "deleting old snapshot $s"; $AWS ec2 delete-snapshot --snapshot-id "$s"; done
+SH
+chmod 755 /usr/local/bin/mysql-backup.sh /usr/local/bin/ebs-snapshot.sh
+
+for job in mysql-backup ebs-snapshot; do
+  cat > /etc/systemd/system/$job.service <<UNIT
+[Unit]
+Description=$job ($PREFIX)
+After=mysql.service network-online.target
+
+[Service]
+Type=oneshot
+User=dbbackup
+ExecStart=/usr/local/bin/$job.sh
+UNIT
+  cat > /etc/systemd/system/$job.timer <<UNIT
+[Unit]
+Description=Run $job every hour (RPO 1 h)
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+done
+systemctl daemon-reload
+systemctl enable --now mysql-backup.timer ebs-snapshot.timer
+
+echo "=== user data done $(date -Is), role=$ROLE"

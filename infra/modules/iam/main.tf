@@ -72,6 +72,12 @@ data "aws_iam_policy_document" "node" {
   }
 
   statement {
+    sid       = "ListSnapshotsForRetention"
+    actions   = ["ec2:DescribeSnapshots"]
+    resources = ["*"] # Describe* actions do not support resource-level permissions
+  }
+
+  statement {
     sid       = "OwnDbSnapshots"
     actions   = ["ec2:CreateSnapshot", "ec2:DeleteSnapshot", "ec2:CreateTags"]
     resources = ["*"]

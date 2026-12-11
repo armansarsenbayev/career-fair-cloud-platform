@@ -32,3 +32,14 @@ output "least_privilege_policy_json" {
   description = "The policy the nodes would get in a real account instead of LabRole"
   value       = module.iam.node_policy_json
 }
+
+output "db" {
+  description = "MySQL servers: private IPs only"
+  value = {
+    primary_ip   = module.database.primary_ip
+    replica_ip   = module.database.replica_ip
+    instance_ids = module.database.instance_ids
+    data_volumes = module.database.data_volume_ids
+    public_ips   = module.database.public_ips
+  }
+}

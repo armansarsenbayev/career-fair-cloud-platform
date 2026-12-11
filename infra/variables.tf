@@ -131,3 +131,9 @@ variable "node_port" {
   type        = number
   default     = 30080
 }
+
+variable "db_instance_type" {
+  description = "MySQL VM size (1 GiB RAM is enough for this app with a 256M buffer pool + swap)"
+  type        = string
+  default     = "t3.micro"
+}
