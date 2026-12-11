@@ -86,3 +86,49 @@ def test_secrets_from_files(tmp_path, monkeypatch):
     assert s.secret_key == GOOD_KEY
     assert s.db_url == "postgresql+psycopg://app_rw:p%40ss%2Fword@db:5432/campus"
     assert s.db_engine == "postgresql"
+
+
+def test_password_policy_variant(monkeypatch, tmp_path):
+    """Variant: min length 14, symbol not required."""
+    monkeypatch.setenv("SECRET_KEY", GOOD_KEY)
+    monkeypatch.setenv("DB_URL", "sqlite://")
+    monkeypatch.setenv("BUCKET", str(tmp_path / "uploads"))
+    monkeypatch.setenv("PASSWORD_MIN_LENGTH", "14")
+    monkeypatch.setenv("PASSWORD_REQUIRE_SYMBOL", "no")
+    with TestClient(create_app()) as c:
+        ok = c.post("/api/admin/check-password", json={"password": "CareerFair2026Booth"}).json()
+        assert ok["ok"] is True and ok["require_symbol"] is False
+        short = c.post("/api/admin/check-password", json={"password": "CareerFair26"}).json()
+        assert short["ok"] is False and short["rules"]["min_length"] is False
+    assert check_password("CareerFair2026Booth", 14, require_symbol=True)["ok"] is False
+
+
+def test_presigned_url_needs_cloud_storage(client):
+    item_id = client.post("/api/items", json={"title": "booth"}).json()["id"]
+    client.post(f"/api/items/{item_id}/attachment", files={"file": ("map.txt", b"hall A", "text/plain")})
+    assert client.get(f"/api/items/{item_id}/attachment/url").status_code == 501
+
+
+def test_presigned_url_s3(monkeypatch, tmp_path):
+    """With S3 the app returns a short-lived signed link instead of streaming the file."""
+    moto = pytest.importorskip("moto")
+    import boto3
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("SECRET_KEY", GOOD_KEY)
+    monkeypatch.setenv("DB_URL", "sqlite://")
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("BUCKET", "booths-test")
+    monkeypatch.setenv("PRESIGN_EXPIRES", "120")
+    with moto.mock_aws():
+        boto3.client("s3").create_bucket(Bucket="booths-test")
+        with TestClient(create_app()) as c:
+            item_id = c.post("/api/items", json={"title": "Booth A1"}).json()["id"]
+            c.post(f"/api/items/{item_id}/attachment", files={"file": ("plan.txt", b"hall A", "text/plain")})
+            body = c.get(f"/api/items/{item_id}/attachment/url").json()
+            assert body["expires_in"] == 120
+            assert "X-Amz-Expires=120" in body["url"]
+            r = c.get(f"/api/items/{item_id}/attachment", follow_redirects=False)
+            assert r.status_code == 307 and "X-Amz-Signature" in r.headers["location"]
