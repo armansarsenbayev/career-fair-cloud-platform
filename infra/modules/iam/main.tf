@@ -43,6 +43,12 @@ data "aws_iam_policy_document" "node" {
   }
 
   statement {
+    sid       = "ReadDeployManifests"
+    actions   = ["s3:GetObject"]
+    resources = ["${var.bucket_arn}/deploy/*"]
+  }
+
+  statement {
     sid       = "BucketHealthCheck"
     actions   = ["s3:ListBucket"]
     resources = [var.bucket_arn]

@@ -1,0 +1,115 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: campus-app
+  namespace: career-fair
+  labels:
+    app: campus-app
+  annotations:
+    kubernetes.io/change-cause: "deploy VERSION_PLACEHOLDER"
+spec:
+  replicas: 2
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: campus-app
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0 # never drop below the current capacity during a rollout
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: campus-app
+    spec:
+      imagePullSecrets:
+        - name: ecr-pull
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001 # the "app" user from the Dockerfile
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # one pod per zone first, then spread across nodes
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor # a dead/cordoned zone does not block scheduling
+          labelSelector:
+            matchLabels:
+              app: campus-app
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: campus-app
+      containers:
+        - name: app
+          image: IMAGE_PLACEHOLDER
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: campus-config
+          env:
+            - name: APP_VERSION
+              value: "VERSION_PLACEHOLDER"
+            - name: GIT_SHA
+              value: "VERSION_PLACEHOLDER"
+            - name: DB_PASSWORD_FILE
+              value: /run/secrets/campus/db_password
+            - name: SECRET_KEY_FILE
+              value: /run/secrets/campus/secret_key
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          lifecycle:
+            preStop:
+              # give Traefik a few seconds to drop the pod from its endpoints
+              # before it stops: no failed requests during rollouts and drains
+              exec:
+                command: ["sleep", "5"]
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/campus
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: secrets
+          secret:
+            secretName: campus-secrets
+            defaultMode: 0440 # owner root + group 10001 (fsGroup): only the app user reads it
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

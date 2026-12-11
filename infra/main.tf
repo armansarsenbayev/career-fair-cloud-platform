@@ -1,6 +1,6 @@
 # Root module: wires the platform modules together.
-# M2: network, security groups, storage, secrets, IAM.
-# Later milestones add database, cluster, load balancer and monitoring.
+# M2: network, security groups, storage, secrets, IAM. M3: database.
+# M4: registry, load balancer, k3s cluster. M6 adds monitoring.
 
 module "network" {
   source = "./modules/network"
@@ -64,5 +64,47 @@ module "database" {
 
   # NAT routes must exist before apt runs at boot, and the passwords must be
   # in SSM before the boot script reads them.
+  depends_on = [module.network, module.secrets]
+}
+
+# M4: container registry, load balancer, k3s cluster
+locals {
+  # steady traffic: node target a bit below the CPU alarm (70 % -> 60 %)
+  node_cpu_target = var.alert_cpu_pct - 10
+}
+
+module "registry" {
+  source = "./modules/registry"
+  prefix = var.resource_prefix
+}
+
+module "alb" {
+  source = "./modules/alb"
+
+  prefix            = var.resource_prefix
+  theme             = var.theme
+  vpc_id            = module.network.vpc_id
+  public_subnet_ids = module.network.subnet_ids_by_tier["public"]
+  security_group_id = module.security.alb_sg_id
+  node_port         = var.node_port
+}
+
+module "cluster" {
+  source = "./modules/cluster"
+
+  prefix = var.resource_prefix
+  region = var.region
+  subnets = {
+    for name, s in module.network.subnets :
+    trimprefix(name, "app-") => { id = s.id, cidr = s.cidr, az = s.az } if s.tier == "app"
+  }
+  security_group_id     = module.security.nodes_sg_id
+  instance_profile_name = module.iam.instance_profile_name
+  bucket                = module.storage.bucket_name
+  ecr_repository_url    = module.registry.repository_url
+  ecr_registry          = module.registry.registry
+  target_group_arn      = module.alb.target_group_arn
+  node_cpu_target       = local.node_cpu_target
+
   depends_on = [module.network, module.secrets]
 }

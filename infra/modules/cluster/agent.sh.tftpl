@@ -1,0 +1,46 @@
+#!/bin/bash
+# k3s AGENT for ${prefix}, launched by the Auto Scaling Group.
+# Joins the server at ${server_ip} with the token from SSM; no manual steps.
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log) 2>&1
+echo "=== user data start $(date -Is), role=k3s-agent"
+REGION=${region}
+PREFIX=${prefix}
+SERVER=${server_ip}
+export DEBIAN_FRONTEND=noninteractive
+
+# ---------- OS: patching and hardening ----------
+apt-get update -y
+apt-get install -y unattended-upgrades jq
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'APT'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT
+systemctl disable --now ssh.socket ssh.service || true
+snap install aws-cli --classic || true
+AWS=/snap/bin/aws
+
+imds() {
+  local t
+  t=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+  curl -s -H "X-aws-ec2-metadata-token: $t" "http://169.254.169.254/latest/meta-data/$1"
+}
+AZ=$(imds placement/availability-zone)
+IP=$(imds local-ipv4)
+
+mkdir -p /etc/rancher/k3s
+( umask 077; $AWS ssm get-parameter --region "$REGION" --name "/$PREFIX/k3s/token" \
+    --with-decryption --query Parameter.Value --output text > /etc/rancher/k3s/token )
+
+# wait until the server answers (it may still be installing)
+until curl -ks --max-time 3 "https://$SERVER:6443/cacerts" >/dev/null; do
+  echo "waiting for the k3s server at $SERVER"; sleep 10
+done
+
+curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=${k3s_channel} K3S_URL="https://$SERVER:6443" \
+  K3S_TOKEN_FILE=/etc/rancher/k3s/token sh -s - agent \
+  --node-ip "$IP" \
+  --node-label "topology.kubernetes.io/zone=$AZ" \
+  --node-label "topology.kubernetes.io/region=$REGION"
+
+echo "=== user data done $(date -Is), role=k3s-agent, zone=$AZ"

@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: career-fair
+  labels:
+    project: ci-arman-sarsenbayev-3708
+    # Pod Security Admission: reject pods that run as root or privileged
+    pod-security.kubernetes.io/enforce: restricted

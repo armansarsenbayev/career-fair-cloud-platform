@@ -1,0 +1,155 @@
+#!/bin/bash
+# k3s SERVER (control plane) for ${prefix}. Rendered by Terraform (modules/cluster).
+# The join token comes from SSM Parameter Store; nothing secret is in this file.
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log) 2>&1
+echo "=== user data start $(date -Is), role=k3s-server"
+
+cat > /etc/default/platform <<CONF
+REGION=${region}
+PREFIX=${prefix}
+BUCKET=${bucket}
+ECR_REPO=${ecr_repo}
+ECR_REGISTRY=${ecr_registry}
+NS=${namespace}
+CONF
+chmod 644 /etc/default/platform
+. /etc/default/platform
+export DEBIAN_FRONTEND=noninteractive
+
+# ---------- OS: patching and hardening ----------
+apt-get update -y
+apt-get install -y unattended-upgrades jq
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'APT'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT
+systemctl disable --now ssh.socket ssh.service || true # access only via SSM Session Manager
+snap install aws-cli --classic || true
+AWS=/snap/bin/aws
+
+imds() {
+  local t
+  t=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+  curl -s -H "X-aws-ec2-metadata-token: $t" "http://169.254.169.254/latest/meta-data/$1"
+}
+AZ=$(imds placement/availability-zone)
+IP=$(imds local-ipv4)
+
+# ---------- join token from SSM (file readable by root only) ----------
+mkdir -p /etc/rancher/k3s /var/lib/rancher/k3s/server/manifests
+( umask 077; $AWS ssm get-parameter --region "$REGION" --name "/$PREFIX/k3s/token" \
+    --with-decryption --query Parameter.Value --output text > /etc/rancher/k3s/token )
+
+# ---------- Traefik ingress as NodePort 30080 (the ALB target) ----------
+cat > /var/lib/rancher/k3s/server/manifests/traefik-config.yaml <<'YAML'
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    deployment:
+      replicas: 2
+    service:
+      type: NodePort
+    ports:
+      web:
+        nodePort: 30080
+      websecure:
+        nodePort: 30443
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+YAML
+
+# ---------- k3s server ----------
+# --secrets-encryption: Kubernetes Secrets are encrypted at rest in the datastore
+# --disable servicelb: the AWS ALB is the load balancer, not klipper
+curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=${k3s_channel} K3S_TOKEN_FILE=/etc/rancher/k3s/token sh -s - server \
+  --node-ip "$IP" --advertise-address "$IP" --tls-san "$IP" \
+  --disable servicelb --secrets-encryption --write-kubeconfig-mode 600 \
+  --node-label "topology.kubernetes.io/zone=$AZ" \
+  --node-label "topology.kubernetes.io/region=$REGION"
+
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+for i in $(seq 1 60); do
+  kubectl get nodes 2>/dev/null | grep -q " Ready" && break
+  echo "waiting for the k3s API ($i)"; sleep 5
+done
+kubectl get nodes -L topology.kubernetes.io/zone
+
+# ---------- ECR image-pull secret, rebuilt at boot and every 6 h ----------
+cat > /usr/local/bin/ecr-pull-secret.sh <<'SH'
+#!/bin/bash
+# ECR login tokens live 12 h, so the pull secret is rebuilt every 6 h with the
+# instance role. Nothing is stored in git or in the image.
+set -euo pipefail
+. /etc/default/platform
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+PW=$(/snap/bin/aws ecr get-login-password --region "$REGION")
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n "$NS" create secret docker-registry ecr-pull \
+  --docker-server="$ECR_REGISTRY" --docker-username=AWS --docker-password="$PW" \
+  --dry-run=client -o yaml | kubectl apply -f -
+echo "ecr-pull secret refreshed"
+SH
+
+# ---------- deploy script: used by hand (M4) and by CI through SSM (M5) ----------
+cat > /usr/local/bin/deploy-app.sh <<'SH'
+#!/bin/bash
+# Usage: deploy-app.sh <image-tag>
+# 1. pulls the manifests from s3://BUCKET/deploy/k8s/
+# 2. builds the app Secret from SSM Parameter Store (never from git)
+# 3. applies the manifests with the image tag and waits for the rollout:
+#    exits non-zero if the new pods do not become Ready (readiness probe)
+set -euo pipefail
+TAG="$1"
+. /etc/default/platform
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+AWS="/snap/bin/aws --region $REGION"
+WORK=/opt/deploy/k8s
+mkdir -p "$WORK"
+$AWS s3 sync "s3://$BUCKET/deploy/k8s/" "$WORK/" --delete
+/usr/local/bin/ecr-pull-secret.sh
+getp() { $AWS ssm get-parameter --name "/$PREFIX/$1" --with-decryption --query Parameter.Value --output text; }
+kubectl -n "$NS" create secret generic campus-secrets \
+  --from-literal=db_password="$(getp db/app_rw_password)" \
+  --from-literal=secret_key="$(getp app/secret_key)" \
+  --dry-run=client -o yaml | kubectl apply -f -
+IMAGE="$ECR_REPO:$TAG"
+for f in "$WORK"/*.yaml; do
+  sed -e "s|IMAGE_PLACEHOLDER|$IMAGE|g" -e "s|VERSION_PLACEHOLDER|$TAG|g" "$f"
+  echo "---"
+done | kubectl apply -f -
+kubectl -n "$NS" rollout status deployment/campus-app --timeout=300s
+kubectl -n "$NS" get pods -o wide
+SH
+chmod 750 /usr/local/bin/ecr-pull-secret.sh /usr/local/bin/deploy-app.sh
+
+cat > /etc/systemd/system/ecr-pull-secret.service <<'UNIT'
+[Unit]
+Description=Refresh the ECR image pull secret
+After=k3s.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ecr-pull-secret.sh
+UNIT
+cat > /etc/systemd/system/ecr-pull-secret.timer <<'UNIT'
+[Unit]
+Description=Refresh the ECR pull secret at boot and every 6 hours
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now ecr-pull-secret.timer
+/usr/local/bin/ecr-pull-secret.sh || true
+
+echo "=== user data done $(date -Is), role=k3s-server"

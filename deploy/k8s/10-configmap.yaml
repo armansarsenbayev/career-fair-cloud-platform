@@ -1,0 +1,21 @@
+# Non-secret configuration. Secrets (DB password, SECRET_KEY) come from the
+# campus-secrets Secret, which deploy-app.sh builds from SSM at deploy time.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: campus-config
+  namespace: career-fair
+data:
+  APP_NAME: "Career fair booths"
+  APP_OWNER: "Sarsenbayev Arman (s23069008)"
+  # ${DB_PASSWORD} is filled in by the app from DB_PASSWORD_FILE.
+  # DB host = MySQL primary; the failover drill switches it to 10.86.21.10.
+  DB_URL: "mysql+pymysql://app_rw:${DB_PASSWORD}@10.86.20.10:3306/campus"
+  STORAGE_BACKEND: "s3"
+  BUCKET: "ci-arman-sarsenbayev-3708-files"
+  PRESIGN_EXPIRES: "300"
+  AWS_DEFAULT_REGION: "us-east-1"
+  PASSWORD_MIN_LENGTH: "14"
+  PASSWORD_REQUIRE_SYMBOL: "no"
+  LOG_LEVEL: "INFO"
+  LOG_FORMAT: "json"

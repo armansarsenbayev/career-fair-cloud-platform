@@ -43,3 +43,20 @@ output "db" {
     public_ips   = module.database.public_ips
   }
 }
+
+output "app_url" {
+  description = "Open in a browser (self-signed certificate: accept the warning)"
+  value       = "https://${module.alb.dns_name}"
+}
+
+output "ecr_repository_url" {
+  value = module.registry.repository_url
+}
+
+output "cluster" {
+  value = {
+    server_id = module.cluster.server_id
+    server_ip = module.cluster.server_ip
+    asg_name  = module.cluster.asg_name
+  }
+}
