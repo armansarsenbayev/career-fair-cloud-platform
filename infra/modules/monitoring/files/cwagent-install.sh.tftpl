@@ -5,7 +5,8 @@ set -euo pipefail
 CTL=/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
 if [ ! -x "$CTL" ]; then
   curl -sSf -o /tmp/cwagent.deb https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb
-  dpkg -i -E /tmp/cwagent.deb
+  # wait for unattended-upgrades instead of failing on the dpkg lock
+  apt-get install -y -o DPkg::Lock::Timeout=600 /tmp/cwagent.deb
   rm -f /tmp/cwagent.deb
 fi
 # the agent needs the group "adm" to read /var/log/mysql/error.log
