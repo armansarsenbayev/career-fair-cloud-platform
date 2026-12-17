@@ -14,3 +14,14 @@ AVD-AWS-0104
 # replies (ports 1024-65535) to connections the DB servers open via the NAT.
 # MySQL 3306 from 0.0.0.0/0 is explicitly denied by rule 190 before it.
 AVD-AWS-0105
+
+# aws-elb-alb-not-public: the ALB is internet-facing on purpose (it is the
+# website). Only 80 (redirect) and 443 are open; targets are private.
+AWS-0053
+AVD-AWS-0053
+
+# KSV-0109 false positive: the keys PASSWORD_MIN_LENGTH / PASSWORD_REQUIRE_SYMBOL
+# hold policy settings (14, no), not secrets. The DB password and SECRET_KEY are
+# in the campus-secrets Secret, built from SSM at deploy time.
+KSV-0109
+AVD-KSV-0109
