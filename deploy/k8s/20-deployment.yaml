@@ -22,6 +22,11 @@ spec:
     metadata:
       labels:
         app: campus-app
+      annotations:
+        # Prometheus (deploy/k8s/70-monitoring.yaml) scrapes the app's RED metrics
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
     spec:
       imagePullSecrets:
         - name: ecr-pull

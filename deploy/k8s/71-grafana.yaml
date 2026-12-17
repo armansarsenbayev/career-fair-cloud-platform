@@ -1,0 +1,559 @@
+# Grafana: dashboard as code, read-only. Not exposed to the internet:
+# NodePort 30300 is reachable only inside the VPC (nodes SG), so you open it
+# through an IAM-authenticated SSM port-forward to the k3s server.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  namespace: monitoring
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus-server.monitoring.svc.cluster.local
+        isDefault: true
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: platform
+        folder: Career fair
+        type: file
+        allowUiUpdates: false
+        options:
+          path: /var/lib/grafana/dashboards
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: monitoring
+data:
+  platform.json: |
+    {
+     "uid": "career-fair-platform",
+     "title": "Career fair booths: app, pods, nodes",
+     "tags": [
+      "ci-arman-sarsenbayev-3708"
+     ],
+     "timezone": "browser",
+     "refresh": "10s",
+     "time": {
+      "from": "now-30m",
+      "to": "now"
+     },
+     "schemaVersion": 39,
+     "panels": [
+      {
+       "id": 100,
+       "type": "row",
+       "title": "App: RED (from /metrics)",
+       "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+       },
+       "collapsed": false,
+       "panels": []
+      },
+      {
+       "id": 1,
+       "type": "timeseries",
+       "title": "Rate: requests/s by route",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 8,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "reqps"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum by (route) (rate(http_requests_total{route!=\"/metrics\"}[1m]))",
+         "legendFormat": "{{route}}"
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "type": "timeseries",
+       "title": "Errors: 5xx ratio",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 8,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percentunit"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum(rate(http_requests_total{status=~\"5..\"}[1m])) / sum(rate(http_requests_total[1m]))",
+         "legendFormat": "5xx ratio"
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "type": "timeseries",
+       "title": "Duration: p50 / p95",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 8,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "s"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "histogram_quantile(0.50, sum by (le) (rate(http_request_duration_seconds_bucket[1m])))",
+         "legendFormat": "p50"
+        },
+        {
+         "refId": "B",
+         "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[1m])))",
+         "legendFormat": "p95"
+        }
+       ]
+      },
+      {
+       "id": 101,
+       "type": "row",
+       "title": "Kubernetes: pods and autoscaling",
+       "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
+       },
+       "collapsed": false,
+       "panels": []
+      },
+      {
+       "id": 4,
+       "type": "timeseries",
+       "title": "HPA replicas (target CPU 60 %)",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 8,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "kube_horizontalpodautoscaler_status_current_replicas{namespace=\"career-fair\"}",
+         "legendFormat": "current"
+        },
+        {
+         "refId": "B",
+         "expr": "kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"career-fair\"}",
+         "legendFormat": "desired"
+        },
+        {
+         "refId": "C",
+         "expr": "kube_horizontalpodautoscaler_spec_max_replicas{namespace=\"career-fair\"}",
+         "legendFormat": "max"
+        }
+       ]
+      },
+      {
+       "id": 5,
+       "type": "timeseries",
+       "title": "Pod CPU (cores) vs request 0.1",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 8,
+        "y": 10,
+        "w": 8,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"career-fair\",container=\"app\"}[1m]))",
+         "legendFormat": "{{pod}}"
+        }
+       ]
+      },
+      {
+       "id": 6,
+       "type": "timeseries",
+       "title": "Pod restarts",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 16,
+        "y": 10,
+        "w": 8,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "sum by (pod) (kube_pod_container_status_restarts_total{namespace=\"career-fair\"})",
+         "legendFormat": "{{pod}}"
+        }
+       ]
+      },
+      {
+       "id": 102,
+       "type": "row",
+       "title": "Nodes (node-exporter)",
+       "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 1
+       },
+       "collapsed": false,
+       "panels": []
+      },
+      {
+       "id": 7,
+       "type": "timeseries",
+       "title": "Node CPU %",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 12,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percent"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode=\"idle\"}[1m])))",
+         "legendFormat": "{{instance}}"
+        }
+       ]
+      },
+      {
+       "id": 8,
+       "type": "timeseries",
+       "title": "Node memory used %",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 19,
+        "w": 12,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "percent"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
+         "legendFormat": "{{instance}}"
+        }
+       ]
+      },
+      {
+       "id": 103,
+       "type": "row",
+       "title": "Data",
+       "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 1
+       },
+       "collapsed": false,
+       "panels": []
+      },
+      {
+       "id": 9,
+       "type": "timeseries",
+       "title": "Booths in the database / DB reachable",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "max(items_total)",
+         "legendFormat": "booths"
+        },
+        {
+         "refId": "B",
+         "expr": "min(db_up)",
+         "legendFormat": "db_up"
+        }
+       ]
+      },
+      {
+       "id": 10,
+       "type": "timeseries",
+       "title": "App pods per node",
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 8
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "short"
+        },
+        "overrides": []
+       },
+       "options": {
+        "legend": {
+         "displayMode": "list",
+         "placement": "bottom"
+        }
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "count by (node) (kube_pod_info{namespace=\"career-fair\",created_by_kind=\"ReplicaSet\"})",
+         "legendFormat": "{{node}}"
+        }
+       ]
+      }
+     ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: grafana
+          image: grafana/grafana:12.3.0
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            # read-only viewer without a login; the network path is the auth
+            # (only an IAM user with SSM access can open the tunnel)
+            - name: GF_AUTH_ANONYMOUS_ENABLED
+              value: "true"
+            - name: GF_AUTH_ANONYMOUS_ORG_ROLE
+              value: Viewer
+            - name: GF_AUTH_DISABLE_LOGIN_FORM
+              value: "true"
+            - name: GF_USERS_ALLOW_SIGN_UP
+              value: "false"
+            - name: GF_ANALYTICS_REPORTING_ENABLED
+              value: "false"
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/grafana
+            - name: tmp
+              mountPath: /tmp
+            - name: provisioning
+              mountPath: /etc/grafana/provisioning/datasources/datasources.yaml
+              subPath: datasources.yaml
+            - name: provisioning
+              mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml
+              subPath: dashboards.yaml
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: provisioning
+          configMap:
+            name: grafana-provisioning
+        - name: dashboards
+          configMap:
+            name: grafana-dashboards
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  type: NodePort
+  selector:
+    app: grafana
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      nodePort: 30300

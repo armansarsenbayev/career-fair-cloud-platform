@@ -1,0 +1,14 @@
+#!/bin/bash
+# Installs the CloudWatch agent (if missing) and loads its config from SSM.
+# Sent by SSM State Manager to every VM of the project, also to new ASG nodes.
+set -euo pipefail
+CTL=/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+if [ ! -x "$CTL" ]; then
+  curl -sSf -o /tmp/cwagent.deb https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb
+  dpkg -i -E /tmp/cwagent.deb
+  rm -f /tmp/cwagent.deb
+fi
+# the agent needs the group "adm" to read /var/log/mysql/error.log
+usermod -aG adm cwagent 2>/dev/null || true
+"$CTL" -a fetch-config -m ec2 -s -c "ssm:${config_param}"
+"$CTL" -a status

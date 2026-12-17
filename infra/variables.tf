@@ -137,3 +137,9 @@ variable "db_instance_type" {
   type        = string
   default     = "t3.micro"
 }
+
+variable "alert_email" {
+  description = "Alarm e-mail address. Not committed: export TF_VAR_alert_email=you@example.com"
+  type        = string
+  default     = ""
+}

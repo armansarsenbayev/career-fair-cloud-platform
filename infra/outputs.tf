@@ -60,3 +60,11 @@ output "cluster" {
     asg_name  = module.cluster.asg_name
   }
 }
+
+output "monitoring" {
+  value = {
+    dashboard_url = module.monitoring.dashboard_url
+    sns_topic     = module.monitoring.sns_topic_arn
+    log_groups    = module.monitoring.log_groups
+  }
+}

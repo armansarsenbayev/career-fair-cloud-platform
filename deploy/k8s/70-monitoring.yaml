@@ -1,0 +1,42 @@
+# In-cluster metrics: Prometheus (+ kube-state-metrics for pods/HPA,
+# node-exporter for node CPU/memory), installed by the k3s Helm controller.
+# It scrapes every pod annotated prometheus.io/scrape=true (the app's /metrics).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    project: ci-arman-sarsenbayev-3708
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: prometheus
+  namespace: kube-system
+spec:
+  repo: https://prometheus-community.github.io/helm-charts
+  chart: prometheus
+  version: 31.3.1
+  targetNamespace: monitoring
+  valuesContent: |-
+    alertmanager:
+      enabled: false            # alerting is CloudWatch -> SNS
+    prometheus-pushgateway:
+      enabled: false
+    kube-state-metrics:
+      enabled: true             # pod restarts, HPA replicas
+    prometheus-node-exporter:
+      enabled: true             # node CPU / memory
+    server:
+      retention: 2d
+      persistentVolume:
+        enabled: false          # lab: metrics history lives as long as the pod
+      global:
+        scrape_interval: 15s
+        evaluation_interval: 15s
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          memory: 768Mi

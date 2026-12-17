@@ -108,3 +108,19 @@ module "cluster" {
 
   depends_on = [module.network, module.secrets]
 }
+
+# M6: CloudWatch alarms, dashboard, logs, CloudWatch agent (SSM State Manager)
+module "monitoring" {
+  source = "./modules/monitoring"
+
+  prefix            = var.resource_prefix
+  region            = var.region
+  alert_email       = var.alert_email
+  alert_cpu_pct     = var.alert_cpu_pct
+  alert_5xx_per_min = var.alert_5xx_per_min
+  # by name, not module.cluster.asg_name: monitoring has no graph dependency
+  # on the cluster, so it can be applied on its own (-target=module.monitoring)
+  asg_name                = "${var.resource_prefix}-k3s-agents"
+  alb_arn_suffix          = module.alb.arn_suffix
+  target_group_arn_suffix = module.alb.target_group_arn_suffix
+}
