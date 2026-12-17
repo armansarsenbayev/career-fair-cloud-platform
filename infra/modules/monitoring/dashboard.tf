@@ -7,13 +7,13 @@ locals {
 
   widgets = [
     {
-      type       = "text", x = 0, y = 0, width = 24, height = 2
+      type = "text", x = 0, y = 0, width = 24, height = 2
       properties = { markdown = "## ${var.prefix}: Career fair booths platform\nALB -> k3s (Traefik) -> campus-app -> MySQL primary/replica. Alarms e-mail the on-call address. App RED, pods and HPA: Grafana (SSM port-forward to :30300)." }
     },
     {
       type = "metric", x = 0, y = 2, width = 8, height = 6
       properties = {
-        title   = "ALB requests per minute", region = var.region, view = "timeSeries", stat = "Sum", period = 60
+        title  = "ALB requests per minute", region = var.region, view = "timeSeries", stat = "Sum", period = 60
         metrics = [["AWS/ApplicationELB", "RequestCount", "LoadBalancer", var.alb_arn_suffix]]
       }
     },
@@ -22,8 +22,10 @@ locals {
       properties = {
         title = "5xx per minute (alarm > ${var.alert_5xx_per_min})", region = var.region, view = "timeSeries", stat = "Sum", period = 60
         metrics = [
-          ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", var.alb_arn_suffix, { label = "from targets" }],
-          ["AWS/ApplicationELB", "HTTPCode_ELB_5XX_Count", "LoadBalancer", var.alb_arn_suffix, { label = "from the ALB" }],
+          ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", var.alb_arn_suffix, { id = "t5", visible = false }],
+          ["AWS/ApplicationELB", "HTTPCode_ELB_5XX_Count", "LoadBalancer", var.alb_arn_suffix, { id = "e5", visible = false }],
+          [{ expression = "FILL(t5, 0)", label = "from targets", id = "ft" }],
+          [{ expression = "FILL(e5, 0)", label = "from the ALB", id = "fe" }],
         ]
         annotations = { horizontal = [{ label = "alarm", value = var.alert_5xx_per_min }] }
       }
@@ -63,14 +65,14 @@ locals {
     {
       type = "metric", x = 16, y = 8, width = 8, height = 6
       properties = {
-        title   = "Node memory used % (CloudWatch agent)", region = var.region, view = "timeSeries", period = 60
+        title = "Node memory used % (CloudWatch agent)", region = var.region, view = "timeSeries", period = 60
         metrics = [[{ expression = "SEARCH('{Platform/Nodes,InstanceId} MetricName=\"mem_used_percent\"', 'Average', 60)", id = "mem", label = "" }]]
       }
     },
     {
       type = "metric", x = 0, y = 14, width = 8, height = 6
       properties = {
-        title   = "MySQL replication lag (s)", region = var.region, view = "timeSeries", stat = "Maximum", period = 60
+        title = "MySQL replication lag (s)", region = var.region, view = "timeSeries", stat = "Maximum", period = 60
         metrics = [["Platform/MySQL", "ReplicaLagSeconds", "Role", "replica"]]
       }
     },
@@ -87,7 +89,7 @@ locals {
     {
       type = "metric", x = 16, y = 14, width = 8, height = 6
       properties = {
-        title   = "Disk used % (/ and the MySQL data disk /data)", region = var.region, view = "timeSeries", period = 300
+        title = "Disk used % (/ and the MySQL data disk /data)", region = var.region, view = "timeSeries", period = 300
         metrics = [[{ expression = "SEARCH('{Platform/Nodes,InstanceId,fstype,path} MetricName=\"disk_used_percent\"', 'Maximum', 300)", id = "disk", label = "" }]]
       }
     },
