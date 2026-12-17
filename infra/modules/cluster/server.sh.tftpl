@@ -25,7 +25,13 @@ APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT
 systemctl disable --now ssh.socket ssh.service || true # access only via SSM Session Manager
-snap install aws-cli --classic || true
+# Ubuntu 24.04 has no awscli package. The Snap Store sometimes times out
+# (HTTP 408), so retry; without the CLI the box cannot read its secrets.
+for i in $(seq 1 10); do
+  snap install aws-cli --classic && break
+  echo "snap install aws-cli failed ($i), retrying"; sleep 15
+done
+[ -x /snap/bin/aws ] || { echo "FATAL: aws-cli not installed"; exit 1; }
 AWS=/snap/bin/aws
 
 imds() {
