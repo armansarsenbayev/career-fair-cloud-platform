@@ -64,7 +64,7 @@ module "database" {
 
   # NAT routes must exist before apt runs at boot, and the passwords must be
   # in SSM before the boot script reads them.
-  depends_on = [module.network, module.secrets]
+  depends_on = [module.network, module.secrets, module.monitoring]
 }
 
 # M4: container registry, load balancer, k3s cluster
@@ -106,7 +106,7 @@ module "cluster" {
   target_group_arn      = module.alb.target_group_arn
   node_cpu_target       = local.node_cpu_target
 
-  depends_on = [module.network, module.secrets]
+  depends_on = [module.network, module.secrets, module.monitoring]
 }
 
 # M6: CloudWatch alarms, dashboard, logs, CloudWatch agent (SSM State Manager)
