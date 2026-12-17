@@ -25,3 +25,10 @@ AVD-AWS-0053
 # in the campus-secrets Secret, built from SSM at deploy time.
 KSV-0109
 AVD-KSV-0109
+
+# aws-sns-enable-topic-encryption: the alerts topic only carries alarm names,
+# thresholds and metric values (no secrets). Encrypting it for CloudWatch needs a
+# customer managed KMS key ($1/month + key policy for cloudwatch.amazonaws.com);
+# alias/aws/sns would block alarm delivery. Accepted in the lab; a CMK in production.
+AWS-0095
+AVD-AWS-0095
