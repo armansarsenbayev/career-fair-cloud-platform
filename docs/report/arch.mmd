@@ -1,0 +1,42 @@
+flowchart TB
+  user(["Users (browser)"])
+  gh["GitHub Actions<br/>lint, tests, gitleaks, Trivy<br/>build, push, deploy via SSM"]
+  subgraph aws["AWS us-east-1 · VPC 10.86.0.0/16 · prefix ci-arman-sarsenbayev-3708"]
+    direction TB
+    subgraph pub["Public tier · 10.86.0.0/24 (a) · 10.86.1.0/24 (b)"]
+      alb["Application Load Balancer<br/>HTTPS 443 (self-signed, ACM) · 80 redirects to 443<br/>health check /readyz"]
+      nat["NAT Gateway (zone a)"]
+    end
+    subgraph app["App tier (private) · 10.86.10.0/24 (a) · 10.86.11.0/24 (b)"]
+      direction LR
+      srv["k3s server<br/>10.86.10.10 · zone a"]
+      ag1["k3s agent (ASG)<br/>zone a"]
+      ag2["k3s agent (ASG)<br/>zone b"]
+      pods["Traefik NodePort 30080<br/>campus-app pods (HPA 2..6, CPU 60 %)<br/>Prometheus · Grafana"]
+    end
+    subgraph db["DB tier (private, NACL) · 10.86.20.0/24 (a) · 10.86.21.0/24 (b)"]
+      direction LR
+      pri["MySQL 8 primary<br/>10.86.20.10 · zone a<br/>EBS data disk"]
+      rep["MySQL 8 replica<br/>10.86.21.10 · zone b<br/>super_read_only"]
+    end
+    s3["S3 bucket (files)<br/>attachments + hourly backups<br/>versioning · lifecycle · BPA"]
+    ecr["ECR<br/>immutable SHA tags, scan on push"]
+    ssm["SSM Parameter Store<br/>SecureString secrets<br/>+ Session Manager (no SSH)"]
+    cw["CloudWatch<br/>5 alarms to SNS e-mail<br/>dashboard · logs · Logs Insights"]
+  end
+  user -->|HTTPS| alb
+  alb -->|"NodePort 30080 (SG: ALB only)"| pods
+  pods -->|"3306 (SG: nodes only)"| pri
+  pri -->|"GTID replication over TLS"| rep
+  pods -->|presigned URLs| s3
+  pri -->|"hourly mysqldump + EBS snapshots"| s3
+  gh -->|"push image"| ecr
+  gh -->|"send-command deploy"| ssm
+  ecr --> pods
+  ssm --> pods
+  pods -.->|"metrics + logs"| cw
+  pri -.-> cw
+  app -->|egress| nat
+  db -->|egress| nat
+
+  classDef default fill:#ffffff,stroke:#000000,color:#000000;
