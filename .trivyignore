@@ -1,0 +1,16 @@
+# Accepted Trivy findings. Every entry has a reason; the report's security
+# findings table repeats it. Everything else HIGH/CRITICAL must be fixed.
+
+# aws-ec2-no-public-ingress-sgr: the ALB security group allows 0.0.0.0/0 on
+# 80 and 443 only. A public website needs exactly this; nothing else is open.
+AVD-AWS-0107
+
+# aws-ec2-no-public-egress-sgr: nodes and DB servers may open outbound
+# connections (through the NAT gateway) for OS patches, ECR, SSM, S3 and
+# CloudWatch. Inbound stays closed; the DB tier also has a NACL.
+AVD-AWS-0104
+
+# aws-ec2-no-public-ingress-acl: the stateless db NACL must accept the
+# replies (ports 1024-65535) to connections the DB servers open via the NAT.
+# MySQL 3306 from 0.0.0.0/0 is explicitly denied by rule 190 before it.
+AVD-AWS-0105

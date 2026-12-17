@@ -7,6 +7,7 @@
 # 3. runs deploy-app.sh on the k3s server through SSM Run Command
 #    (no SSH, no Kubernetes API exposed) and fails if the rollout fails.
 set -euo pipefail
+export AWS_PAGER="" # print AWS CLI output directly, no less pager
 REGION="${AWS_DEFAULT_REGION:-us-east-1}"
 PREFIX="${PREFIX:-ci-arman-sarsenbayev-3708}"
 REPO_NAME="$PREFIX-campus-app"
@@ -23,9 +24,9 @@ if aws ecr describe-images --region "$REGION" --repository-name "$REPO_NAME" --i
   echo "image $REPO:$TAG is already in ECR (tags are immutable), skipping build"
 else
   if [ -n "${1:-}" ]; then echo "tag $TAG is not in ECR"; exit 1; fi
-  if [ -n "$(git status --porcelain)" ]; then echo "commit your changes first: the tag must match a commit"; exit 1; fi
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "commit your changes first: the tag must match a commit"; exit 1; fi
   aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
-  docker build -t "$REPO:$TAG" .
+  docker build --provenance=false -t "$REPO:$TAG" . # one plain image, no index
   docker push "$REPO:$TAG"
 fi
 

@@ -1,0 +1,47 @@
+# Manual rollback: redeploy an image tag that is already in ECR.
+# Actions -> rollback -> Run workflow -> tag = the git SHA (12 chars) to go back to.
+name: rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag (12-char git SHA) to redeploy"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-refs/heads/main # never at the same time as a deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  PREFIX: ci-arman-sarsenbayev-3708
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Redeploy the old tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: scripts/release.sh "$TAG"
+      - name: Check the version behind the ALB
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          DNS=$(aws elbv2 describe-load-balancers --names "$PREFIX-alb" --query 'LoadBalancers[0].DNSName' --output text)
+          sleep 10
+          V=$(curl -sk "https://$DNS/info" | jq -r .version)
+          echo "ALB serves version: $V"
+          test "$V" = "$TAG"
