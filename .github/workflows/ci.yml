@@ -25,7 +25,6 @@ concurrency:
 env:
   AWS_REGION: us-east-1
   PREFIX: ci-arman-sarsenbayev-3708
-  TRIVY_VERSION: v0.58.1
 
 jobs:
   lint-test:
@@ -72,23 +71,21 @@ jobs:
         working-directory: infra
         run: terraform init -backend=false -input=false && terraform validate
       - name: Trivy IaC scan, report HIGH + CRITICAL (Terraform + Kubernetes manifests)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
           scan-ref: .
           severity: HIGH,CRITICAL
           exit-code: "0"
           trivyignores: .trivyignore
-          version: ${{ env.TRIVY_VERSION }}
       - name: Trivy IaC gate, fail on CRITICAL
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
           scan-ref: .
           severity: CRITICAL
           exit-code: "1"
           trivyignores: .trivyignore
-          version: ${{ env.TRIVY_VERSION }}
 
   image:
     name: build + scan (+ push)
@@ -104,23 +101,21 @@ jobs:
       - name: Build
         run: docker build --provenance=false -t campus-app:${{ steps.meta.outputs.tag }} .
       - name: Trivy image scan, report HIGH + CRITICAL
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: campus-app:${{ steps.meta.outputs.tag }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "0"
           trivyignores: .trivyignore
-          version: ${{ env.TRIVY_VERSION }}
       - name: Trivy image gate, fail on CRITICAL
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: campus-app:${{ steps.meta.outputs.tag }}
           severity: CRITICAL
           ignore-unfixed: true
           exit-code: "1"
           trivyignores: .trivyignore
-          version: ${{ env.TRIVY_VERSION }}
       # ---- below: only on main, only while the Learner Lab session runs ----
       - name: AWS credentials (Learner Lab session, short-lived)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
