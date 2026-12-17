@@ -89,6 +89,14 @@ resource "aws_instance" "server" {
   private_ip             = local.server_ip
   vpc_security_group_ids = [var.security_group_id]
 
+  # Same as the launch template, written here too so scanners (Trivy
+  # AWS-0131) see that the root disk of this instance is encrypted.
+  root_block_device {
+    encrypted   = true
+    volume_type = "gp3"
+    volume_size = 20
+  }
+
   launch_template {
     id      = aws_launch_template.server.id
     version = aws_launch_template.server.latest_version

@@ -122,6 +122,14 @@ resource "aws_instance" "db" {
   # API builds a network interface, and an LT-level SG list conflicts with it.
   vpc_security_group_ids = [var.security_group_id]
 
+  # Same as the launch template, written here too so scanners (Trivy
+  # AWS-0131) see that the root disk of this instance is encrypted.
+  root_block_device {
+    encrypted   = true
+    volume_type = "gp3"
+    volume_size = 8
+  }
+
   launch_template {
     id      = aws_launch_template.db[each.key].id
     version = aws_launch_template.db[each.key].latest_version

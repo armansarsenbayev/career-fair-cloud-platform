@@ -43,12 +43,16 @@ spec:
           labelSelector:
             matchLabels:
               app: campus-app
+          # count only pods of the same revision: during a rolling update the
+          # old pods (about to be deleted) must not push new pods into one zone
+          matchLabelKeys: ["pod-template-hash"]
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels:
               app: campus-app
+          matchLabelKeys: ["pod-template-hash"]
       containers:
         - name: app
           image: IMAGE_PLACEHOLDER
